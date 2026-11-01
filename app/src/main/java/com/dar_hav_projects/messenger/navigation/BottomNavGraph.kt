@@ -27,7 +27,8 @@ import com.google.accompanist.navigation.animation.composable
 fun BottomNavGraph(
     navController: NavHostController,
     mainNavController: NavHostController,
-    onNavigate: (String) -> Unit
+    onNavigate: (String) -> Unit,
+    onPinEnabledChanged: (Boolean) -> Unit
 ) {
     val chatViewModel: ChatsViewModel = viewModel(
         key = "Chat",
@@ -65,7 +66,7 @@ fun BottomNavGraph(
     NavHost(navController = navController, startDestination = Routes.ChatsList.name) {
 
         composable(Routes.ChatsList.name) {
-            ChatsListScreen(chatViewModel, messagesViewModel){ route ->
+            ChatsListScreen(chatViewModel){ route ->
                 navController.navigate(route)
             }
         }
@@ -77,12 +78,12 @@ fun BottomNavGraph(
             })
         ) { backStackEntry ->
             backStackEntry.arguments?.getString("chatID")?.let {
-                ChatScreen(chatViewModel, it, messagesViewModel)
+                ChatScreen(it, messagesViewModel) { navController.popBackStack() }
             }
         }
 
         composable(Routes.Account.name) {
-            AccountScreen(accountViewModel)
+            AccountScreen(accountViewModel, onPinEnabledChanged)
         }
         composable(Routes.ContactsList.name) {
             ContactsListScreen(chatViewModel , contactsViewModel){ route ->

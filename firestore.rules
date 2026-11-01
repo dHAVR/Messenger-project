@@ -1,0 +1,165 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isChatMember(chatId) {
+      let chatPath = /databases/$(database)/documents/Chats/$(chatId);
+      return signedIn()
+        && exists(chatPath)
+        && (get(chatPath).data.member1UId == request.auth.uid
+          || get(chatPath).data.member2UId == request.auth.uid);
+    }
+
+    match /UserData/{userId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.userUID == userId;
+      allow delete: if false;
+    }
+
+    match /Chats/{chatId} {
+      allow read: if signedIn()
+        && (resource.data.member1UId == request.auth.uid
+          || resource.data.member2UId == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'chatId', 'member1UId', 'member2UId', 'lastMessage', 'lastMessageTimestamp'
+        ])
+        && request.resource.data.chatId == chatId
+        && request.resource.data.member1UId != request.resource.data.member2UId
+        && request.resource.data.lastMessage == 'No messages'
+        && request.resource.data.lastMessageTimestamp == 0
+        && (request.resource.data.member1UId == request.auth.uid
+          || request.resource.data.member2UId == request.auth.uid);
+      allow update: if signedIn()
+        && request.resource.data == resource.data
+        && (resource.data.member1UId == request.auth.uid
+          || resource.data.member2UId == request.auth.uid);
+      allow delete: if signedIn()
+        && (resource.data.member1UId == request.auth.uid
+          || resource.data.member2UId == request.auth.uid);
+    }
+
+    match /Messages/{messageId} {
+      allow read, delete: if isChatMember(resource.data.chatId);
+      allow create, update: if false;
+    }
+
+    function sessionData(chatId) {
+      return get(/databases/$(database)/documents/LiveSessions/$(chatId)).data;
+    }
+
+    function sessionParticipant(data) {
+      return signedIn() && (data.initiatorId == request.auth.uid || data.responderId == request.auth.uid);
+    }
+
+    function newSessionValid(chatId) {
+      let data = request.resource.data;
+      let chat = get(/databases/$(database)/documents/Chats/$(chatId)).data;
+      return isChatMember(chatId)
+        && data.keys().hasAll(['sessionId', 'chatId', 'initiatorId', 'responderId', 'version', 'createdAt', 'expiresAt', 'status'])
+        && data.keys().hasOnly(['sessionId', 'chatId', 'initiatorId', 'responderId', 'version', 'createdAt', 'expiresAt', 'status'])
+        && data.sessionId is string
+        && data.sessionId.matches('[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}')
+        && data.chatId == chatId
+        && data.initiatorId == request.auth.uid
+        && data.initiatorId != data.responderId
+        && ((data.initiatorId == chat.member1UId && data.responderId == chat.member2UId)
+          || (data.initiatorId == chat.member2UId && data.responderId == chat.member1UId))
+        && data.version is int && data.version == 1
+        && data.status == 'pending'
+        && data.createdAt == request.time
+        && data.expiresAt is timestamp
+        && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(15, 'm');
+    }
+
+    match /LiveSessions/{chatId} {
+      allow get: if isChatMember(chatId);
+      allow list: if false;
+      allow create: if newSessionValid(chatId);
+      allow update: if (
+          (resource.data.status == 'closed' || resource.data.expiresAt <= request.time)
+          && newSessionValid(chatId)
+          && request.resource.data.sessionId != resource.data.sessionId
+        ) || (
+          sessionParticipant(resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && ((request.resource.data.status == 'closed' && resource.data.status != 'closed')
+            || (resource.data.status == 'pending'
+              && request.resource.data.status == 'negotiating'
+              && request.auth.uid == resource.data.responderId
+              && resource.data.expiresAt > request.time))
+        );
+        
+      allow delete: if false;
+
+      match /packets/{packetId} {
+        function live() {
+          let data = sessionData(chatId);
+          return isChatMember(chatId) && sessionParticipant(data)
+            && data.status == 'negotiating' && data.expiresAt > request.time;
+        }
+        allow read: if live() && resource.data.sessionId == sessionData(chatId).sessionId;
+        allow create: if live()
+          && request.resource.data.keys().hasAll(['sessionId', 'senderId', 'sequence', 'kind', 'content', 'expiresAt'])
+          && request.resource.data.keys().hasOnly(['sessionId', 'senderId', 'sequence', 'kind', 'content', 'expiresAt'])
+          && request.resource.data.sessionId == sessionData(chatId).sessionId
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.sequence is int
+          && request.resource.data.sequence >= 0 && request.resource.data.sequence < 4096
+          && packetId == request.resource.data.sessionId + '_' + request.auth.uid + '_' + string(request.resource.data.sequence)
+          && request.resource.data.kind in ['handshake', 'transport']
+          && ((request.resource.data.kind == 'handshake'
+              && ((request.auth.uid == sessionData(chatId).initiatorId && request.resource.data.sequence <= 1)
+                || (request.auth.uid == sessionData(chatId).responderId && request.resource.data.sequence == 0)))
+            || (request.resource.data.kind == 'transport'
+              && ((request.auth.uid == sessionData(chatId).initiatorId && request.resource.data.sequence >= 2)
+                || (request.auth.uid == sessionData(chatId).responderId && request.resource.data.sequence >= 1))))
+          && request.resource.data.content is string
+          && request.resource.data.content.size() > 0 && request.resource.data.content.size() <= 12000
+          && request.resource.data.content.matches('[A-Za-z0-9+/]+={0,2}')
+          && request.resource.data.expiresAt == sessionData(chatId).expiresAt;
+        allow delete: if live()
+          && resource.data.sessionId == sessionData(chatId).sessionId
+          && resource.data.senderId != request.auth.uid;
+        allow update: if false;
+      }
+    }
+
+    match /SessionIntegrityChallenges/{challengeId} {
+      allow read, write: if false;
+    }
+
+    match /Contacts/{contactId} {
+      allow read: if signedIn() && resource.data.contactWith == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasAll([
+          'contactWith', 'name', 'surname', 'nickname', 'profileImageUrl', 'userId'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'contactWith', 'name', 'surname', 'nickname', 'profileImageUrl', 'userId'
+        ])
+        && request.resource.data.contactWith == request.auth.uid
+        && request.resource.data.userId is string
+        && request.resource.data.userId != request.auth.uid
+        && contactId == request.auth.uid + '_' + request.resource.data.userId;
+      allow update: if signedIn()
+        && resource.data.contactWith == request.auth.uid
+        && request.resource.data.contactWith == request.auth.uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.keys().hasAll([
+          'contactWith', 'name', 'surname', 'nickname', 'profileImageUrl', 'userId'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'contactWith', 'name', 'surname', 'nickname', 'profileImageUrl', 'userId'
+        ])
+        && contactId == request.auth.uid + '_' + request.resource.data.userId;
+      allow delete: if signedIn() && resource.data.contactWith == request.auth.uid;
+    }
+  }
+}

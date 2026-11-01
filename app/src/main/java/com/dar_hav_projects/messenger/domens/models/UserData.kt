@@ -5,6 +5,5 @@ data class UserData(
     val name: String  = "",
     val surname: String  = "",
     val nickname: String  = "",
-    val url: String  = "",
-    val publicKey: String = ""
+    val url: String  = ""
 )

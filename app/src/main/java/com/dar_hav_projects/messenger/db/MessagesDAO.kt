@@ -1,7 +1,6 @@
 package com.dar_hav_projects.messenger.db
 
 import androidx.room.Dao
-import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -12,16 +11,22 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface MessagesDAO {
 
+    @Query("DELETE FROM messages")
+    suspend fun clearLegacyMessages()
+
+    @Query("DELETE FROM message_drafts")
+    suspend fun clearLegacyDrafts()
+
+    @androidx.room.Transaction
+    suspend fun clearLegacyHistory() {
+        clearLegacyMessages()
+        clearLegacyDrafts()
+    }
+
+    @Query("SELECT * FROM chat_local_settings")
+    fun getAllChatSettings(): Flow<List<ChatLocalSettings>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertMessage(message: MessageEntity)
-
-    @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestamp")
-     fun getMessagesForChat(chatId: String): Flow<List<MessageEntity>>
-
-    @Delete
-    suspend fun deleteMessageByID(message: MessageEntity)
-
-    @Query("DELETE FROM messages WHERE chatId = :chatId")
-    suspend fun deleteMessagesForChat(chatId: String)
+    suspend fun saveChatSettings(settings: ChatLocalSettings)
 
 }

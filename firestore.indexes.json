@@ -1,0 +1,19 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "packets",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "sessionId", "order": "ASCENDING" },
+        { "fieldPath": "senderId", "order": "ASCENDING" },
+        { "fieldPath": "sequence", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    { "collectionGroup": "LiveSessions", "fieldPath": "expiresAt", "ttl": true, "indexes": [
+      { "order": "ASCENDING", "queryScope": "COLLECTION" }
+    ] },
+    { "collectionGroup": "packets", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }
+  ]
+}

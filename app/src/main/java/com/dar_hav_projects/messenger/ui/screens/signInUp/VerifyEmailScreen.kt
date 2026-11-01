@@ -44,9 +44,7 @@ import com.dar_hav_projects.messenger.ui.theme.h2
 import com.dar_hav_projects.messenger.utils.Routes
 import com.dar_hav_projects.messenger.utils.appComponent
 import com.dar_hav_projects.messenger.view_models.SignViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun VerifyEmailScreen(onNavigate:(String) -> Unit){
@@ -114,16 +112,15 @@ fun VerifyEmailScreen(onNavigate:(String) -> Unit){
 
             RoundButton(title = "Send Verification") {
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Verification letter was sent!")
-                }
-                coroutineScope.launch(Dispatchers.Default) {
                     viewModel.verifyEmail()
-                        .onSuccess{
-                            onNavigate(Routes.UserInfo.name)
-                    }
-                        .onFailure {
-                            snackbarHostState.showSnackbar(it.message.toString())
-                    }
+                        .onSuccess {
+                            snackbarHostState.showSnackbar(
+                                "Verification email sent. Open its link, then return to the app."
+                            )
+                        }
+                        .onFailure { error ->
+                            snackbarHostState.showSnackbar(error.message ?: "Could not send verification email")
+                        }
                 }
             }
         }

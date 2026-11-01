@@ -1,13 +1,12 @@
 package com.dar_hav_projects.messenger.ui.screens.home
 
-import android.util.Log
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -17,6 +16,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -29,18 +31,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Observer
 import com.dar_hav_projects.messenger.domens.models.Contact
 import com.dar_hav_projects.messenger.ui.small_composables.ContactCard
-import com.dar_hav_projects.messenger.ui.small_composables.TopAppBarWithTitle
 import com.dar_hav_projects.messenger.utils.Routes
 import com.dar_hav_projects.messenger.view_models.ChatsViewModel
 import com.dar_hav_projects.messenger.view_models.ContactsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,14 +52,24 @@ fun ContactsListScreen(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var contacts by remember {
         mutableStateOf(emptyList<Contact>())
     }
+    var isLoading by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
 
     viewModel.contacts.observe(lifecycleOwner, Observer { data ->
-            contacts = data
+            contacts = data.orEmpty()
     })
+    viewModel.contactsError.observe(lifecycleOwner, Observer { error ->
+        loadError = error
+        if (error != null) {
+            coroutineScope.launch { snackbarHostState.showSnackbar(error) }
+        }
+    })
+    viewModel.isLoadingContacts.observe(lifecycleOwner, Observer { isLoading = it == true })
 
     LaunchedEffect(Unit) {
         viewModel.fetchContacts()
@@ -68,6 +77,7 @@ fun ContactsListScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Contacts") },
@@ -108,16 +118,24 @@ fun ContactsListScreen(
                             onDelete = { userUID ->
                             coroutineScope.launch(Dispatchers.Default) {
                                 viewModel.deleteContact(userUID)
-                                    withContext(Dispatchers.Main){
+                                    .onSuccess {
                                         viewModel.fetchContacts()
+                                    }
+                                    .onFailure {
+                                        snackbarHostState.showSnackbar(
+                                            "Could not delete contact. Check your connection and try again."
+                                        )
                                     }
                             }
                         }, onClick = { member2 ->
                             coroutineScope.launch(Dispatchers.Default) {
                                 chatsViewModel.createChat(member2)
-                                withContext(Dispatchers.Main){
-                                    onNavigate(Routes.ChatsList.name)
-                                }
+                                    .onSuccess { onNavigate(Routes.ChatsList.name) }
+                                    .onFailure {
+                                        snackbarHostState.showSnackbar(
+                                            "Could not open chat. Check your connection and try again."
+                                        )
+                                    }
                             }
                         })
                     }
@@ -128,7 +146,14 @@ fun ContactsListScreen(
                                 .fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(text = "You don't have contacts")
+                            when {
+                                isLoading -> CircularProgressIndicator()
+                                loadError != null -> Text(
+                                    text = "Could not load contacts. Tap to retry.",
+                                    modifier = Modifier.clickable { viewModel.fetchContacts() }
+                                )
+                                else -> Text(text = "You don't have contacts")
+                            }
                         }
                     }
                 }

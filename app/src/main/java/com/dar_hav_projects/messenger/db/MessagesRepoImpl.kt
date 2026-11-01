@@ -6,19 +6,10 @@ import kotlinx.coroutines.flow.Flow
 class MessagesRepoImpl(
     private val dao: MessagesDAO
 ): MessagesRepository {
-    override suspend fun insertMessage(message: MessageEntity) {
-        dao.insertMessage(message)
+    override fun getAllChatSettings(): Flow<List<ChatLocalSettings>> = dao.getAllChatSettings()
+
+    override suspend fun saveChatSettings(settings: ChatLocalSettings) {
+        dao.saveChatSettings(settings)
     }
 
-    override  fun getMessagesForChat(chatId: String): Flow<List<MessageEntity>> {
-        return dao.getMessagesForChat(chatId)
-    }
-
-    override suspend fun deleteMessageByID(message: MessageEntity) {
-        return dao.deleteMessageByID(message)
-    }
-
-    override suspend fun deleteMessagesForChat(chatId: String) {
-        return dao.deleteMessagesForChat(chatId)
-    }
 }

@@ -15,7 +15,6 @@ import com.dar_hav_projects.messenger.domens.actions.I_NetworkActions
 import com.dar_hav_projects.messenger.domens.models.IsSignedEnum
 import com.dar_hav_projects.messenger.domens.models.User
 import com.dar_hav_projects.messenger.domens.models.UserData
-import com.dar_hav_projects.messenger.encryption.I_Encryprion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,9 +28,6 @@ class SignViewModel(
 ) : ViewModel() {
 
     @Inject lateinit var networkActions: I_NetworkActions
-
-    @Inject
-    lateinit var encryption: I_Encryprion
 
     var user = mutableStateOf(User())
         private set
@@ -116,8 +112,7 @@ class SignViewModel(
 
     suspend fun saveUserData(uri: Uri?): Result<Any>{
         showLoadingDialog.value = true
-        val publicKey = encryption.generateAndSaveKeyPair(networkActions.getAlias())?.public
-        return networkActions.saveUserData(nickname.value, name.value, surname.value, uri, publicKey)
+        return networkActions.saveUserData(nickname.value, name.value, surname.value, uri)
     }
 
     private suspend fun fetchUserData() {

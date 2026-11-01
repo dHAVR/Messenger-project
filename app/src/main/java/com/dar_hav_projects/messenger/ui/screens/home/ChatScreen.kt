@@ -1,206 +1,182 @@
 package com.dar_hav_projects.messenger.ui.screens.home
 
-import android.util.Log
-import com.dar_hav_projects.messenger.R
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.livedata.observeAsState
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.dar_hav_projects.messenger.domens.models.Message
-import com.dar_hav_projects.messenger.ui.small_composables.MessageCard
+import com.dar_hav_projects.messenger.session.SessionPhase
+import com.dar_hav_projects.messenger.session.SessionRiskState
+import com.dar_hav_projects.messenger.session.SessionSignalLevel
+import com.dar_hav_projects.messenger.session.SessionSignalSource
 import com.dar_hav_projects.messenger.ui.small_composables.TopAppBarWithBackAction
-import com.dar_hav_projects.messenger.encryption.Encryption
-import com.dar_hav_projects.messenger.ui.theme.Blue300
-import com.dar_hav_projects.messenger.ui.theme.Blue400
-import com.dar_hav_projects.messenger.utils.TimeProvider
-import com.dar_hav_projects.messenger.view_models.ChatsViewModel
 import com.dar_hav_projects.messenger.view_models.MessagesViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(viewModel: ChatsViewModel, chatID: String, messagesViewModel: MessagesViewModel) {
-
-    val listState = rememberLazyListState()
-
-    val coroutineScope = rememberCoroutineScope()
-
-    val messages by messagesViewModel.messages.observeAsState(initial = emptyList())
-
-    val messagesDB = messagesViewModel.messagesDB.collectAsState(initial = emptyList())
-
-    val content = viewModel.messageText.value
-
-    LaunchedEffect(Unit) {
-        Log.d("MyLog", " LaunchedEffect(Unit)")
-        messagesViewModel.getPublicKey(chatID)
+fun ChatScreen(chatID: String, messagesViewModel: MessagesViewModel, onBack: () -> Unit) {
+    val state by messagesViewModel.state.collectAsState()
+    val list = rememberLazyListState()
+    var peerCode by remember(chatID) { mutableStateOf("") }
+    var manualCodeEntry by remember(chatID) { mutableStateOf(false) }
+    var scanQr by remember(chatID) { mutableStateOf(false) }
+    var qrFeedback by remember(chatID) { mutableStateOf("") }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val leave = { messagesViewModel.end(); peerCode = ""; onBack() }
+    BackHandler(onBack = leave)
+    DisposableEffect(chatID) {
+        val token = messagesViewModel.open(chatID)
+        onDispose { messagesViewModel.release(token) }
     }
-
-    LaunchedEffect(messages) {
-        Log.d("MyLog", " LaunchedEffect(messages)")
-        messagesViewModel.setChatId(chatID)
-        messagesViewModel.listenForMessages(chatID)
-        if (messages.isNotEmpty()) {
-            messages.let {
-                messagesViewModel.createMessageDB(it.last())
-            }
-            messages.let { messagesViewModel.deleteMessage(it.last()) }
-
-            coroutineScope.launch {
-                listState.scrollToItem(messagesDB.value.size - 1)
-            }
+    LaunchedEffect(state.phase) {
+        if (state.phase != SessionPhase.VERIFYING) {
+            peerCode = ""
+            manualCodeEntry = false
         }
     }
-
-    LaunchedEffect(messagesDB.value) {
-        Log.d("MyLog", " LaunchedEffect(messagesDB.value)")
-        if (messagesDB.value.isNotEmpty()) {
-            coroutineScope.launch {
-                listState.scrollToItem(messagesDB.value.size - 1)
-            }
+    LaunchedEffect(state.messages.size) {
+        if (state.messages.isNotEmpty()) list.scrollToItem(state.messages.lastIndex)
+    }
+    LaunchedEffect(state.riskState, state.notice) {
+        if (state.riskState == SessionRiskState.WARNING ||
+            state.riskState == SessionRiskState.SUSPICIOUS ||
+            state.riskState == SessionRiskState.DANGEROUS) {
+            snackbarHostState.showSnackbar(state.notice, withDismissAction = true)
         }
     }
-
-
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBarWithBackAction(title = "Chat") {
-
-            }
-        }
-
-    ) { paddingValues ->
-
-        Column(
-            modifier = Modifier
-                .padding(paddingValues)
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .weight(4f)
-                    .padding(vertical = 8.dp),
-                state = listState
-            ) {
-
-                itemsIndexed(messagesDB.value) { _, item ->
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = if (messagesViewModel.checkSender(item.senderId)) {
-                            Alignment.End
-                        } else {
-                            Alignment.Start
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = { TopAppBarWithBackAction("Temporary chat", leave) },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).imePadding()) {
+            Text(
+                state.notice,
+                style = MaterialTheme.typography.bodyMedium,
+                color = when (state.riskState) {
+                    SessionRiskState.WARNING -> MaterialTheme.colorScheme.tertiary
+                    SessionRiskState.SUSPICIOUS,
+                    SessionRiskState.DANGEROUS -> MaterialTheme.colorScheme.error
+                    SessionRiskState.NORMAL -> MaterialTheme.colorScheme.onSurface
+                },
+            )
+            if (state.phase != SessionPhase.CLOSED ||
+                state.signalStates.values.any { it != SessionSignalLevel.UNKNOWN }) {
+                var showChecks by remember(chatID) { mutableStateOf(false) }
+                TextButton(onClick = { showChecks = !showChecks }) {
+                    Text(if (showChecks) "Hide security checks" else "Show security checks")
+                }
+                if (showChecks) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        SessionSignalSource.values().forEach { source ->
+                            val level = state.signalStates[source] ?: SessionSignalLevel.UNKNOWN
+                            Text("${source.displayName}: ${level.displayName()}",
+                                style = MaterialTheme.typography.bodySmall)
                         }
-                    ) {
-                        MessageCard(item, messagesViewModel) { message ->
-                            coroutineScope.launch(Dispatchers.Default) {
-                                messagesViewModel.deleteMessageByIdDB(message)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (state.phase == SessionPhase.VERIFYING || state.phase == SessionPhase.WAITING) {
+                Text("Session QR code", style = MaterialTheme.typography.titleMedium)
+                if (state.verificationQrPayload.isNotEmpty()) {
+                    SessionQrCode(
+                        payload = state.verificationQrPayload,
+                        modifier = Modifier.size(220.dp).align(Alignment.CenterHorizontally),
+                    )
+                }
+                if (!state.locallyVerified) {
+                    Text("Both of you should scan the code shown on the other phone.")
+                    Button(
+                        onClick = { qrFeedback = ""; scanQr = true },
+                        enabled = state.riskState != SessionRiskState.SUSPICIOUS,
+                    ) { Text("Scan partner's QR") }
+                    if (qrFeedback.isNotEmpty()) Text(qrFeedback, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { manualCodeEntry = !manualCodeEntry }) {
+                        Text(if (manualCodeEntry) "Hide manual entry" else "Enter code manually")
+                    }
+                    if (manualCodeEntry) {
+                        Text("Session code", style = MaterialTheme.typography.titleMedium)
+                        Text(state.safetyCode, fontFamily = FontFamily.Monospace)
+                        OutlinedTextField(
+                            value = peerCode,
+                            onValueChange = { value -> peerCode = value.filter { it.isDigit() || it.lowercaseChar() in 'a'..'f' || it.isWhitespace() }.take(100) },
+                            label = { Text("Partner's complete code") },
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(autoCorrect = false),
+                        )
+                        Button(onClick = { messagesViewModel.verify(peerCode) },
+                            enabled = peerCode.filterNot(Char::isWhitespace).length == 64 &&
+                                state.riskState != SessionRiskState.SUSPICIOUS) { Text("Verify manually") }
+                    }
+                } else {
+                    Text("Your code is verified. Keep this QR visible for your partner to scan.")
+                }
+            }
+            when (state.phase) {
+                SessionPhase.INVITED -> Button(
+                    onClick = messagesViewModel::accept,
+                    enabled = state.riskState != SessionRiskState.SUSPICIOUS,
+                ) { Text("Accept invitation") }
+                SessionPhase.CLOSED -> Button(onClick = { messagesViewModel.open(chatID) }) { Text("Start a new session") }
+                else -> Unit
+            }
+            if (state.phase == SessionPhase.ACTIVE) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+                    items(state.messages, key = { it.id }) { message ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = if (message.outgoing) Arrangement.End else Arrangement.Start) {
+                            Card(Modifier.widthIn(max = 300.dp)) {
+                                Text(message.text, Modifier.padding(12.dp))
                             }
                         }
                     }
-
-
                 }
-            }
-            Row(
-                modifier = Modifier
-                    .weight(0.5f)
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextField(
-                    value = viewModel.messageText.value,
-                    onValueChange = {
-                        viewModel.messageText.value = it
-                    },
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp, start = 8.dp),
-                    placeholder = { Text("Type a message") },
-                    colors = TextFieldDefaults.textFieldColors(
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        containerColor = MaterialTheme.colorScheme.surface
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = state.draft,
+                        onValueChange = messagesViewModel::editDraft,
+                        enabled = !state.sending,
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Message") },
+                        keyboardOptions = KeyboardOptions(autoCorrect = false, keyboardType = KeyboardType.Text),
                     )
-                )
-                IconButton(
-                    modifier = Modifier.padding(end = 15.dp),
-                    onClick = {
-
-                    coroutineScope.launch(Dispatchers.Default) {
-
-                        messagesViewModel.createMessage(
-                            Message(
-                                "",
-                                chatID,
-                                "",
-                                TimeProvider.getCurrentTime(),
-                                messagesViewModel.encryptMessage(content) ?: "",
-                                false
-                            )
-                        )
-
-                        messagesViewModel.createMessageDBSender(
-                            Message(
-                                "",
-                                chatID,
-                                "",
-                                TimeProvider.getCurrentTime(),
-                                messagesViewModel.encryptMessageSender(content) ?: "",
-                                false
-                            )
-                        )
-
-                    }
-                    viewModel.messageText.value = ""
+                    TextButton(onClick = messagesViewModel::send,
+                        enabled = state.draft.isNotBlank() && !state.sending) { Text("Send") }
                 }
-                ) {
-                    Icon(
-                        modifier = Modifier.size(30.dp),
-                        painter = painterResource(id = R.drawable.ic_send),
-                        tint = Blue300,
-                        contentDescription = "Send"
-                    )
-                }
+            } else Spacer(Modifier.weight(1f))
+            if (state.phase != SessionPhase.CLOSED) {
+                TextButton(onClick = messagesViewModel::end) { Text("End session and clear messages") }
             }
         }
-
-
     }
+    if (scanQr) {
+        SessionQrScanner(
+            onResult = { value ->
+                if (messagesViewModel.verifyQr(value)) {
+                    qrFeedback = "QR matches this session. Waiting for your partner's verification."
+                    scanQr = false
+                } else {
+                    qrFeedback = "This QR does not match the current session. Ask your partner to show the code from this chat."
+                    scanQr = false
+                }
+            },
+            onDismiss = { scanQr = false },
+        )
+    }
+}
+
+private fun SessionSignalLevel.displayName(): String = when (this) {
+    SessionSignalLevel.NORMAL -> "Normal"
+    SessionSignalLevel.SUSPICIOUS -> "Suspicious"
+    SessionSignalLevel.CRITICAL -> "Critical"
+    SessionSignalLevel.UNKNOWN -> "Unavailable / no recent signal"
 }

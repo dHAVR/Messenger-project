@@ -11,7 +11,7 @@ import com.dar_hav_projects.messenger.navigation.BottomNavGraph
 import com.dar_hav_projects.messenger.ui.small_composables.BottomNav
 
 @Composable
-fun MainScreen(mainNavController: NavHostController){
+fun MainScreen(mainNavController: NavHostController, onPinEnabledChanged: (Boolean) -> Unit){
     val navController = rememberNavController()
 
     Scaffold(
@@ -23,10 +23,10 @@ fun MainScreen(mainNavController: NavHostController){
             .padding(paddingValues)){
             BottomNavGraph(
                 navController = navController,
-                mainNavController = mainNavController
-            ){ route->
-                navController.navigate(route)
-            }
+                mainNavController = mainNavController,
+                onNavigate = { route -> navController.navigate(route) },
+                onPinEnabledChanged = onPinEnabledChanged
+            )
         }
     }
 }

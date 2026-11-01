@@ -14,4 +14,5 @@ sealed class Routes(val name: String) {
     data object Account : Routes("account")
     data object Chat: Routes("chat")
     data object SearchContact : Routes("contact_search")
+    data object LocalSearch : Routes("local_search")
 }

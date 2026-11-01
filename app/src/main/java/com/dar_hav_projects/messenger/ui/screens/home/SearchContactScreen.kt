@@ -37,15 +37,11 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Observer
-import com.dar_hav_projects.messenger.domens.models.Contact
 import com.dar_hav_projects.messenger.domens.models.UserData
-import com.dar_hav_projects.messenger.ui.small_composables.ContactCard
 import com.dar_hav_projects.messenger.ui.small_composables.SearchContactCard
 import com.dar_hav_projects.messenger.ui.small_composables.TopAppBarWithBackAction
-import com.dar_hav_projects.messenger.ui.small_composables.TopAppBarWithTitle
 import com.dar_hav_projects.messenger.utils.Routes
 import com.dar_hav_projects.messenger.view_models.ContactsViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,8 +60,11 @@ fun SearchContactScreen(viewModel: ContactsViewModel, onNavigate: (String) -> Un
 
 
     viewModel.searchContacts.observe(lifecycleOwner, Observer { data ->
-        if (data.isNotEmpty()) {
-            foundContacts = data
+        foundContacts = data.orEmpty()
+    })
+    viewModel.searchError.observe(lifecycleOwner, Observer { error ->
+        if (error != null) {
+            coroutineScope.launch { snackbarHostState.showSnackbar(error) }
         }
     })
 
@@ -112,7 +111,6 @@ fun SearchContactScreen(viewModel: ContactsViewModel, onNavigate: (String) -> Un
 
                 IconButton(onClick = {
                     viewModel.searchContacts(searchInput)
-                    searchInput = ""
 
                 }) {
                     Icon(
@@ -131,16 +129,20 @@ fun SearchContactScreen(viewModel: ContactsViewModel, onNavigate: (String) -> Un
                 if (foundContacts.isNotEmpty()){
                     itemsIndexed(foundContacts) { _, item ->
                         SearchContactCard(item){ item ->
-                            coroutineScope.launch(Dispatchers.Main) {
-                                viewModel.addContact(item).onSuccess {
-                                    viewModel.addContactForFriend(item).onSuccess {
+                            coroutineScope.launch {
+                                viewModel.addContact(item)
+                                    .onSuccess {
                                         onNavigate(Routes.ContactsList.name)
+                                    }
+                                    .onFailure {
+                                        snackbarHostState.showSnackbar(
+                                            "Could not add contact. Check your connection and try again."
+                                        )
                                     }
                                 }
                             }
                         }
-                    }
-                }else{
+                    } else {
                     item {
                         Box(
                             modifier = Modifier

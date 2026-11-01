@@ -236,8 +236,13 @@ fun UserInfoScreen(onNavigate: (String) -> Unit){
                                     onNavigate(Routes.Main.name)
                                 }
                             }
-                            .onFailure {
-                                snackbarHostState.showSnackbar(it.message.toString())
+                            .onFailure { error ->
+                                withContext(Dispatchers.Main) {
+                                    viewModel.closeLoadingDialog()
+                                }
+                                snackbarHostState.showSnackbar(
+                                    error.message ?: "Could not save your profile. Please try again."
+                                )
                             }
                     }
                 }

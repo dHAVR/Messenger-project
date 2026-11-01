@@ -17,15 +17,19 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,25 +46,29 @@ import com.dar_hav_projects.messenger.ui.theme.meta2
 import com.dar_hav_projects.messenger.utils.DateConvertor
 import com.dar_hav_projects.messenger.utils.Routes
 import com.dar_hav_projects.messenger.view_models.ChatsViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.dar_hav_projects.messenger.view_models.MessagesViewModel
 
 @Composable
 fun ChatCard(
     item: Chat,
     viewModel: ChatsViewModel,
     onNavigate: (String) -> Unit,
-    onDelete: (String) -> Unit
+    onDelete: (String) -> Unit,
+    isPinned: Boolean,
+    isArchived: Boolean,
+    onPin: () -> Unit,
+    onArchive: () -> Unit
 ) {
-    val coroutineScope = rememberCoroutineScope()
-
     var chatName by remember {
         mutableStateOf("")
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(item.chatId) {
         chatName = viewModel.getChatName(item)
     }
+
+    val messagePreview = "Open a temporary session"
+    var menuExpanded by remember(item.chatId) { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
@@ -106,31 +114,30 @@ fun ChatCard(
                 )
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
-                    text = item.lastMessage ?: "",
+                    text = messagePreview,
                     style = meta1,
                     color = Gray400
                 )
             }
 
-            Text(
-                text = if (item.lastMessageTimestamp == 0L || item.lastMessageTimestamp == null){
-                    ""
-                }else{
-                    DateConvertor.formatDateTime(item.lastMessageTimestamp ?: 0)
-                },
-                style = meta2,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            IconButton(onClick = {
-                onDelete(item.chatId)
-            }) {
-                Icon(
-                    modifier = Modifier.size(30.dp),
-                    painter = painterResource(id = R.drawable.ic_delete),
-                    contentDescription = "Delete chat",
-                    tint = MaterialTheme.colorScheme.onBackground
-                )
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Chat options")
+                }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (isPinned) "Unpin chat" else "Pin chat") },
+                        onClick = { menuExpanded = false; onPin() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (isArchived) "Unarchive chat" else "Archive chat") },
+                        onClick = { menuExpanded = false; onArchive() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete chat") },
+                        onClick = { menuExpanded = false; onDelete(item.chatId) }
+                    )
+                }
             }
         }
     }
