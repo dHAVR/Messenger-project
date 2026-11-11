@@ -63,7 +63,9 @@ class SessionController(
         var sending = false
         var terminal = false
         var lastAttestationAt: Long? = null
-        val attestationRecheckedScenarios = mutableSetOf<SessionAttackScenario>()
+        var attestationJob: Job? = null
+        var attestationPending = false
+        var admissionReady = integrityAttestor?.requiresAdmission != true
         val integrityRecoverySources = mutableSetOf<SessionSignalSource>()
     }
 
@@ -107,6 +109,18 @@ class SessionController(
             check(remaining > 0)
             runtime.expires = now() + remaining
             runtime.crypto = NoiseSession(descriptor, descriptor.initiatorId == uid)
+            if (integrityAttestor?.requiresAdmission == true) {
+                val signals = withTimeout(45_000) { integrityAttestor.attest(descriptor) }
+                signals.forEach { processSignal(runtime, it) }
+                if (current !== runtime) return@submit
+                if (signals.none { it.source == SessionSignalSource.PLAY_APP_INTEGRITY &&
+                        it.level == SessionSignalLevel.NORMAL }) {
+                    end("App verification is required. Use the recognized release from Google Play and try again.")
+                    return@submit
+                }
+                runtime.lastAttestationAt = now()
+                runtime.admissionReady = true
+            }
             _state.value = _state.value.copy(
                 phase = if (descriptor.initiatorId == uid) SessionPhase.WAITING else SessionPhase.INVITED,
                 notice = if (descriptor.initiatorId == uid) "Waiting for the other participant to accept."
@@ -128,7 +142,7 @@ class SessionController(
                 processSignal(runtime, SessionSignal(
                     SessionSignalSource.PLAY_OVERLAY_RISK, SessionSignalLevel.UNKNOWN, observedAt, 0f,
                 ))
-            } else {
+            } else if (!attestor.requiresAdmission) {
                 requestAttestation(runtime, descriptor, attestor)
             }
         }
@@ -136,6 +150,15 @@ class SessionController(
             while (current === runtime) {
                 delay(1_000)
                 val time = now()
+                val attestor = integrityAttestor
+                val descriptor = runtime.descriptor
+                val sinceAttestation = time - (runtime.lastAttestationAt ?: time)
+                if (attestor != null && descriptor != null && runtime.lastAttestationAt != null &&
+                    (sinceAttestation >= 60_000 ||
+                        ((runtime.attestationPending || runtime.integrityRecoverySources.isNotEmpty()) &&
+                            sinceAttestation >= SessionPolicy.INTEGRITY_RECHECK_COOLDOWN_MS))) {
+                    requestAttestation(runtime, descriptor, attestor)
+                }
                 if (time >= runtime.expires) { end("The session expired."); break }
                 if (!runtime.localVerified && time - runtime.started > SessionPolicy.PREPARATION_MS) {
                     end("Session confirmation timed out."); break
@@ -310,13 +333,12 @@ class SessionController(
         if (signal.source.retainedOutsideSession) retainedSignals[signal.source] = signal
         val runtime = current ?: return
         processSignal(runtime, signal)
-        if (signal.level == SessionSignalLevel.SUSPICIOUS && signal.source.triggersAttestation) {
+        if (runtime.admissionReady && signal.level == SessionSignalLevel.SUSPICIOUS && signal.source.triggersAttestation) {
             val descriptor = runtime.descriptor ?: return
             val attestor = integrityAttestor ?: return
             val lastRequested = runtime.lastAttestationAt
-            if (signal.source.scenario !in runtime.attestationRecheckedScenarios &&
-                (lastRequested == null || now() - lastRequested >= SessionPolicy.INTEGRITY_RECHECK_COOLDOWN_MS)) {
-                runtime.attestationRecheckedScenarios += signal.source.scenario
+            runtime.attestationPending = true
+            if (lastRequested == null || now() - lastRequested >= SessionPolicy.INTEGRITY_RECHECK_COOLDOWN_MS) {
                 requestAttestation(runtime, descriptor, attestor)
             }
         }
@@ -327,11 +349,14 @@ class SessionController(
         descriptor: SessionDescriptor,
         attestor: SessionIntegrityAttestor,
     ) {
-        if (current !== runtime || runtime.terminal) return
+        if (current !== runtime || runtime.terminal || runtime.attestationJob?.isActive == true) return
+        runtime.attestationPending = false
         runtime.lastAttestationAt = now()
-        runtime.scope.launch {
+        runtime.attestationJob = runtime.scope.launch {
             val signals = try {
-                attestor.attest(descriptor)
+                withTimeout(45_000) { attestor.attest(descriptor) }
+            } catch (_: TimeoutCancellationException) {
+                emptyList()
             } catch (exception: CancellationException) {
                 throw exception
             } catch (_: Exception) {
@@ -343,7 +368,12 @@ class SessionController(
                     SessionSignal(SessionSignalSource.PLAY_OVERLAY_RISK, SessionSignalLevel.UNKNOWN, observedAt, 0f),
                 )
             }
-            signals.forEach { reportSignal(it) }
+            if (current !== runtime || runtime.terminal) return@launch
+            signals.forEach { processSignal(runtime, it) }
+            if (attestor.requiresAdmission && signals.none {
+                    it.source == SessionSignalSource.PLAY_APP_INTEGRITY && it.level == SessionSignalLevel.NORMAL }) {
+                end("App verification could not be renewed. Start a new session.")
+            }
         }
     }
 
@@ -359,6 +389,10 @@ class SessionController(
                 .filter { it.size >= 2 }
                 .flatten()
                 .filterTo(runtime.integrityRecoverySources) { it.isPlayIntegritySource() }
+            if (signal.source == SessionSignalSource.PLAY_CAPTURE_RISK &&
+                signal.level == SessionSignalLevel.SUSPICIOUS) {
+                runtime.integrityRecoverySources += signal.source
+            }
         }
         val risk = if (observedRisk == SessionRiskState.DANGEROUS) {
             observedRisk
@@ -381,7 +415,7 @@ class SessionController(
                 _state.value = _state.value.copy(
                     phase = if (_state.value.phase == SessionPhase.ACTIVE) SessionPhase.PAUSED else _state.value.phase,
                     riskState = risk,
-                    notice = fusionNotice(runtime, "Two observations in one attack scenario matched. Sending is paused."),
+                    notice = fusionNotice(runtime, "A security risk was detected. Message exchange is paused."),
                 )
                 if (previousRisk != SessionRiskState.SUSPICIOUS && canSignalPeer(runtime)) {
                     submit(runtime) { sendFrame(runtime, SAFETY_PAUSE, ByteArray(0)) }
@@ -618,8 +652,7 @@ class SessionController(
                     check(runtime.localVerified && runtime.peerVerified)
                     require(payload.size in 1..SessionPolicy.MAX_TEXT_BYTES)
 
-                    if (runtime.safety.evaluate() in setOf(SessionRiskState.NORMAL, SessionRiskState.WARNING) &&
-                        !runtime.peerPaused) {
+                    if (safetyAllowsExchange(runtime)) {
                         _state.value = _state.value.copy(messages = runtime.memory.append(false, payload))
                     }
                 }
@@ -716,7 +749,7 @@ class SessionController(
                 riskState = SessionRiskState.SUSPICIOUS,
                 signalStates = runtime.safety.snapshot(),
                 attackWarnings = runtime.safety.warnings().keys,
-                notice = fusionNotice(runtime, "Two observations in one attack scenario matched. Sending is paused."),
+                notice = fusionNotice(runtime, "A security risk was detected. Message exchange is paused."),
             )
             return
         }
@@ -749,10 +782,12 @@ class SessionController(
             })
     }
 
-    private fun canExchange(runtime: Runtime): Boolean = current === runtime && !runtime.terminal &&
+    private fun safetyAllowsExchange(runtime: Runtime): Boolean = current === runtime && !runtime.terminal &&
         runtime.integrityRecoverySources.isEmpty() &&
         runtime.safety.evaluate() in setOf(SessionRiskState.NORMAL, SessionRiskState.WARNING) &&
-        !runtime.peerPaused &&
+        !runtime.peerPaused
+
+    private fun canExchange(runtime: Runtime): Boolean = safetyAllowsExchange(runtime) &&
         runtime.localVerified && runtime.peerVerified && now() < runtime.expires &&
         now() - runtime.interaction < SessionPolicy.IDLE_MS &&
         runtime.lastPong?.let { now() - it < SessionPolicy.PAUSE_MS } == true

@@ -98,10 +98,18 @@ service cloud.firestore {
         
       allow delete: if false;
 
+      match /admissions/{uid} {
+        allow read, write: if false;
+      }
+
       match /packets/{packetId} {
         function live() {
           let data = sessionData(chatId);
+          let admission = get(/databases/$(database)/documents/LiveSessions/$(chatId)/admissions/$(request.auth.uid)).data;
           return isChatMember(chatId) && sessionParticipant(data)
+            && admission.uid == request.auth.uid
+            && admission.sessionId == data.sessionId
+            && admission.expiresAt > request.time
             && data.status == 'negotiating' && data.expiresAt > request.time;
         }
         allow read: if live() && resource.data.sessionId == sessionData(chatId).sessionId;

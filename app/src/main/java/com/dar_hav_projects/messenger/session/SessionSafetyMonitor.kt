@@ -35,6 +35,9 @@ class SessionSafetyMonitor(private val clock: () -> Long) {
         val byScenario = suspiciousSourcesByScenario()
         state = when {
             latest.values.any { it.level == SessionSignalLevel.CRITICAL } -> SessionRiskState.DANGEROUS
+            latest.values.any { it.level == SessionSignalLevel.SUSPICIOUS &&
+                it.source in setOf(SessionSignalSource.SCREEN_RECORDING,
+                    SessionSignalSource.PLAY_CAPTURE_RISK, SessionSignalSource.OBSCURED_TOUCH) } -> SessionRiskState.SUSPICIOUS
             byScenario.values.any { it.size >= REQUIRED_SOURCES_PER_SCENARIO } -> SessionRiskState.SUSPICIOUS
             byScenario.isNotEmpty() -> SessionRiskState.WARNING
             else -> SessionRiskState.NORMAL

@@ -1,5 +1,7 @@
 package com.dar_hav_projects.messenger.ui.screens.home
 
+import com.dar_hav_projects.messenger.ui.small_composables.SecureDialogWindow
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -142,7 +144,7 @@ fun AccountScreen(
     if (pinDialog) {
         AlertDialog(
             onDismissRequest = { pinDialog = false },
-            title = { Text("Set app PIN") },
+            title = { SecureDialogWindow(); Text("Set app PIN") },
             text = {
                 Column {
                     TextField(pin, { pin = it.filter(Char::isDigit).take(12) }, label = { Text("PIN (6–12 digits)") },
@@ -177,7 +179,7 @@ fun AccountScreen(
     if (disablePinDialog) {
         AlertDialog(
             onDismissRequest = { disablePinDialog = false },
-            title = { Text("Turn off app lock") },
+            title = { SecureDialogWindow(); Text("Turn off app lock") },
             text = {
                 TextField(currentPin, { currentPin = it.filter(Char::isDigit).take(12) }, label = { Text("Current PIN") },
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))

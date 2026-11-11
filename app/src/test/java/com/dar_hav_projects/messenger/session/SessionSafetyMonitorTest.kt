@@ -95,6 +95,20 @@ class SessionSafetyMonitorTest {
         assertEquals(SessionRiskState.NORMAL, monitor.evaluate())
     }
 
+    @Test fun recordingAndObscuredTouchPauseWithoutCorroboration() {
+        for (source in listOf(SessionSignalSource.SCREEN_RECORDING,
+            SessionSignalSource.PLAY_CAPTURE_RISK, SessionSignalSource.OBSCURED_TOUCH)) {
+            monitor.clear()
+            assertEquals(SessionRiskState.SUSPICIOUS,
+                monitor.update(signal(source, SessionSignalLevel.SUSPICIOUS)))
+        }
+    }
+
+    @Test fun criticalDebuggerEndsWithoutAnotherSource() {
+        assertEquals(SessionRiskState.DANGEROUS,
+            monitor.update(signal(SessionSignalSource.DEBUGGER, SessionSignalLevel.CRITICAL)))
+    }
+
     @Test fun malformedAndFutureSignalsAreIgnored() {
         assertEquals(SessionRiskState.NORMAL, monitor.update(
             signal(SessionSignalSource.DEBUGGER, SessionSignalLevel.SUSPICIOUS, Float.NaN),

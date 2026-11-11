@@ -12,6 +12,14 @@ initializeApp();
 const db = getFirestore();
 
 async function deletePackets(chatId, sessionId) {
+  const admissions = await db.collection("LiveSessions").doc(chatId).collection("admissions")
+    .where("sessionId", "==", sessionId).get();
+  for (const doc of admissions.docs) {
+    await db.runTransaction(async (tx) => {
+      const current = await tx.get(doc.ref);
+      if (current.get("sessionId") === sessionId) tx.delete(doc.ref);
+    });
+  }
   const collection = db.collection("LiveSessions").doc(chatId).collection("packets");
   while (true) {
     const page = await collection.where("sessionId", "==", sessionId).limit(400).get();
@@ -230,6 +238,17 @@ exports.verifySessionIntegrity = onCall(
         ? "fail" : "pass";
     const overlayStatus = !accessRiskEvaluated ? "unknown" :
       appAccessRisk.some((label) => label.endsWith("_OVERLAYS")) ? "fail" : "pass";
+     await db.runTransaction(async (tx) => {
+      await verifySessionMembership(tx, uid, chatId, sessionId);
+      const sessionRef = db.collection("LiveSessions").doc(chatId);
+      const session = (await tx.get(sessionRef)).data();
+      const admission = sessionRef.collection("admissions").doc(uid);
+      if (appStatus === "pass") {
+        tx.set(admission, { sessionId, uid, expiresAt: session.expiresAt });
+      } else {
+        tx.delete(admission);
+      }
+    });
     return { appStatus, deviceStatus, captureStatus, overlayStatus };
   },
 );

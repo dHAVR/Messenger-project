@@ -1,6 +1,7 @@
 package com.dar_hav_projects.messenger.ui.screens.home
 
 import android.Manifest
+import com.dar_hav_projects.messenger.ui.small_composables.SecureDialogWindow
 import android.content.pm.PackageManager
 import androidx.annotation.OptIn
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -60,6 +61,7 @@ internal fun SessionQrScanner(onResult: (String) -> Unit, onDismiss: () -> Unit)
 
     if (allowed) {
         Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            SecureDialogWindow()
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(24.dp),
                 shape = MaterialTheme.shapes.large,
@@ -76,7 +78,7 @@ internal fun SessionQrScanner(onResult: (String) -> Unit, onDismiss: () -> Unit)
     } else {
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("Camera access") },
+            title = { SecureDialogWindow(); Text("Camera access") },
             text = { Text("Allow camera access to scan your partner's session QR code." ) },
             confirmButton = {
                 TextButton(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }

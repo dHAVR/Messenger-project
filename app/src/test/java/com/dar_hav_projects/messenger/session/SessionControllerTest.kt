@@ -64,8 +64,10 @@ class SessionControllerTest {
         }
     }
 
-    private class MutableAttestor(var verdicts: List<SessionSignal>) : SessionIntegrityAttestor {
-        override suspend fun attest(session: SessionDescriptor) = verdicts
+    private inner class MutableAttestor(var verdicts: List<SessionSignal>) : SessionIntegrityAttestor {
+        override suspend fun attest(session: SessionDescriptor) = verdicts.map {
+            it.copy(observedAt = scheduler.currentTime)
+        }
     }
 
     private fun controller(hub: Hub, uid: String, attestor: SessionIntegrityAttestor? = null) =
@@ -286,8 +288,10 @@ class SessionControllerTest {
         assertEquals(SessionPhase.PAUSED, a.state.value.phase)
         assertTrue(a.state.value.notice.contains("fresh positive integrity verdict"))
 
-        a.reportSignal(SessionSignal(SessionSignalSource.PLAY_DEVICE_INTEGRITY, SessionSignalLevel.NORMAL,
-            scheduler.currentTime, 1f))
+        attestor.verdicts = listOf(SessionSignal(SessionSignalSource.PLAY_DEVICE_INTEGRITY,
+            SessionSignalLevel.NORMAL, scheduler.currentTime + SessionPolicy.INTEGRITY_RECHECK_COOLDOWN_MS, 1f))
+        scheduler.advanceTimeBy(SessionPolicy.INTEGRITY_RECHECK_COOLDOWN_MS)
+        scheduler.runCurrent()
         assertEquals(SessionRiskState.WARNING, a.state.value.riskState)
         assertEquals(SessionPhase.ACTIVE, a.state.value.phase)
     }
@@ -299,5 +303,46 @@ class SessionControllerTest {
         a.open("chat"); scheduler.runCurrent()
         a.end(expectedToken = old)
         assertNotEquals(SessionPhase.CLOSED, a.state.value.phase)
+    }
+
+    @Test fun requiredAdmissionFailurePreventsHandshake() {
+        val hub = Hub()
+        val attestor = object : SessionIntegrityAttestor {
+            override val requiresAdmission = true
+            override suspend fun attest(session: SessionDescriptor) = emptyList<SessionSignal>()
+        }
+        val a = controller(hub, "alice", attestor)
+        a.open("chat")
+        scheduler.runCurrent()
+        assertEquals(SessionPhase.CLOSED, a.state.value.phase)
+        assertEquals(0, hub.sends)
+        assertTrue(a.state.value.notice.contains("verification is required"))
+    }
+
+    @Test fun staleCaptureRiskStillRejectsIncomingTextUntilFreshPositiveVerdict() {
+        val (hub, a, b) = connected()
+        a.reportSignal(SessionSignal(SessionSignalSource.PLAY_CAPTURE_RISK,
+            SessionSignalLevel.SUSPICIOUS, scheduler.currentTime, 1f))
+        scheduler.advanceTimeBy(SessionPolicy.SIGNAL_FRESH_MS + 1)
+        scheduler.runCurrent()
+        assertEquals(SessionPhase.PAUSED, a.state.value.phase)
+        val current = SessionController::class.java.getDeclaredField("current").apply { isAccessible = true }
+        val runtime = current.get(b)
+        val crypto = runtime.javaClass.getDeclaredField("crypto").apply { isAccessible = true }.get(runtime) as NoiseSession
+        val outgoing = runtime.javaClass.getDeclaredField("outgoing").apply { isAccessible = true }
+        val sequence = outgoing.getLong(runtime)
+        val ciphertext = crypto.encrypt("bob", sequence, byteArrayOf(2) + "secret".toByteArray())
+        outgoing.setLong(runtime, sequence + 1)
+        val descriptor = hub.descriptor.value!!
+        hub.packets.value = hub.packets.value + SessionPacket(
+            "${descriptor.sessionId}_bob_$sequence", descriptor.sessionId, "bob", sequence,
+            "transport", Base64.encodeToString(ciphertext, Base64.NO_WRAP),
+        )
+        scheduler.runCurrent()
+        assertTrue(a.state.value.messages.isEmpty())
+        a.reportSignal(SessionSignal(SessionSignalSource.PLAY_CAPTURE_RISK,
+            SessionSignalLevel.NORMAL, scheduler.currentTime, 1f))
+        scheduler.runCurrent()
+        assertEquals(SessionPhase.ACTIVE, a.state.value.phase)
     }
 }

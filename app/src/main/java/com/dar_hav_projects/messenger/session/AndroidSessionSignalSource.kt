@@ -114,7 +114,8 @@ class AndroidSessionSignalSource(context: Context) {
         val attached = Debug.isDebuggerConnected() || Debug.waitingForDebugger()
         return signal(
             SessionSignalSource.DEBUGGER,
-            if (attached) SessionSignalLevel.SUSPICIOUS else SessionSignalLevel.NORMAL,
+            if (attached && !BuildConfig.DEBUG) SessionSignalLevel.CRITICAL
+            else if (attached) SessionSignalLevel.SUSPICIOUS else SessionSignalLevel.NORMAL,
             now,
             if (attached) .9f else 1f,
         )
@@ -130,7 +131,8 @@ class AndroidSessionSignalSource(context: Context) {
         val attached = tracer > 0
         return signal(
             SessionSignalSource.TRACER_PID,
-            if (attached) SessionSignalLevel.SUSPICIOUS else SessionSignalLevel.NORMAL,
+            if (attached && !BuildConfig.DEBUG) SessionSignalLevel.CRITICAL
+            else if (attached) SessionSignalLevel.SUSPICIOUS else SessionSignalLevel.NORMAL,
             now,
             if (attached) .95f else 1f,
         )

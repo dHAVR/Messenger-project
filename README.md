@@ -28,8 +28,6 @@ The module will react according to the signals:
 | Two suspicious sources from the same threat scenario | Pause message exchange and notify the peer |
 | Any critical source | End the session and clear session state |
 
-What is also important is that the  signals from unrelated scenarios are not combined, so it provides better coverage of  threats without triggering false positives across independent security domains.
-
 
 ## 2. Threats addressed by the architecture
 

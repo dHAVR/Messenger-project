@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 interface SessionIntegrityAttestor {
+    val requiresAdmission: Boolean get() = false
     suspend fun attest(session: SessionDescriptor): List<SessionSignal>
 }
 
@@ -22,6 +23,7 @@ class FirebasePlayIntegrityAttestor(
     private val functions: FirebaseFunctions,
     private val cloudProjectNumber: Long,
 ) : SessionIntegrityAttestor {
+    override val requiresAdmission: Boolean = true
     private val appContext = context.applicationContext
     private val providerMutex = Mutex()
     private var tokenProvider: StandardIntegrityManager.StandardIntegrityTokenProvider? = null

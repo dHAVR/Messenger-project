@@ -19,6 +19,7 @@ fun LoadingDialog(
     Dialog(
         onDismissRequest = {  },
     ){
+        SecureDialogWindow()
         Box(
             contentAlignment = Alignment.Center,
             modifier = modifier
