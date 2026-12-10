@@ -1,83 +1,57 @@
 # Session Fusion Messenger
 
-The idea of “sensor-fusion” comes from the robotics field in which I had a chance to work, and that made me wonder if it’s possible to transfer it to cybersecurity to benefit from it.
-So here is an Android prototype of Messenger which implements my idea.
+An Android prototype for temporary, encrypted conversations between two people. I borrowed the idea of sensor fusion from my work in robotics. In this app, a single sign of runtime instrumentation can trigger a warning. Two distinct sources pointing to the same problem can pause a conversation on both phones.
 
-## 1. Sensor Fusion concept and implementation
+## Start a conversation
 
-In robotics, sensor fusion is a combination of several sources  into a module which then processes the information or makes some decisions  based on the data it got. The main idea of this approach is that one or couple sources could give noisy or incomplete information about the surroundings, but the combination of sources solves the problem. It’s also important to specify that this project is not about the implementation of Extended Kalman Filter. It’s about a determenistic, scenatio-based decision module.
+1. Sign in with a verified email address. Open a chat with your contact and have them accept the session on their phone.
+2. Scan the QR code on each other's screens, or exchange the full session codes through an independent channel you trust. Both of you must confirm the code before sending text.
+3. Keep the chat in the foreground. A session lasts up to 15 minutes. You can end it yourself, and the app also ends it after 90 seconds of local inactivity or when the activity stops.
 
-The module currently receives signals from these sources:
+## How the app handles risk
 
-| Source group | Implemented observations |
+The app checks the signing certificate, debugger and instrumentation indicators, device state, and capture or overlay signals that the Android version supports. Google Play Integrity supplies separate app, device and app-access risk verdicts. The session controller also checks peer metadata, packet order and authentication.
+
+| Observation | What happens in the chat |
 | --- | --- |
-| App integrity | Signing certificate and release debuggable flag |
-| Runtime instrumentation | Android debugger state, and known hook libraries loaded in the process |
-| Device state | Known root-artifact paths and test build keys |
-| Android UI security | Screenshot callback, screen-recording callback, and obscured-touch detection |
-| Google Play Integrity | App integrity, device integrity, capture risk, and overlay risk |
-| Cryptographic session | Noise handshake result and QR or full-code mismatch |
-| Transport | Peer and session metadata, packet sequence, packet context, and AEAD authentication |
+| One qualifying suspicious source in a threat scenario | You see a warning. |
+| Two distinct qualifying sources in the same scenario | The controller pauses the exchange and signals the peer when the secure channel is ready. Repeated readings from one source count once. |
+| A suspicious screen-recording signal, Play capture-risk verdict or obscured touch | The controller can pause on that signal alone. |
+| A critical signal, such as a release signing certificate mismatch or a packet that fails authentication | The controller ends the session. |
 
-The module will react according to the signals:
+The monitor counts suspicious observations from participating sources with a confidence score of at least 0.55. Most readings expire after 20 seconds. After certain negative Play Integrity verdicts, the controller requires a fresh positive verdict before resuming. A pause can drop a text already in transit to the paused phone. The sender gets no delivery receipt for that text.
 
-| Evidence | Session response |
+## Threats and defenses
+
+| Threat | How the app responds |
 | --- | --- |
-| No suspicious evidence | Continue normally |
-| One suspicious source | Warn the user |
-| Two suspicious sources from the same threat scenario | Pause message exchange and notify the peer |
-| Any critical source | End the session and clear session state |
+| Eavesdropping at the message relay | The sender encrypts the text before it reaches Firestore. The relay can still see the participant IDs and session times. |
+| Peer impersonation during setup | Scan the QR code on your contact's phone or compare the full codes through a trusted channel. A mismatch blocks confirmation. Both peers must confirm before sending text. |
+| Packet tampering | The receiver checks the authentication tag against the ciphertext, session context, sender ID and sequence number. A failed tag check ends the session. |
+| Replay of an earlier message | The receiver skips sequence numbers it has processed. A new session uses fresh keys, so packets from an earlier session fail authentication. |
+| A modified copy of the app | The release client checks its signing certificate. The backend grants access to session packets only after Google Play Integrity recognizes the app for that participant. |
+| Inspection of a running release with a debugger | If the release client detects an attached debugger, it ends the session. It also checks for known instrumentation libraries, which can trigger a warning. |
+| Screen recording | The app sets Android's secure-window flag. On supported devices, a recording signal can pause the chat. A Play Integrity capture-risk verdict can also trigger a pause. |
+| Tapjacking through an overlay | If Android flags a touch as obscured, the app discards it. Starting a touch on an obscured window also pauses message exchange. |
 
+## Encryption and storage
 
-## 2. Threats addressed by the architecture
+The clients use `noise-java` with `Noise_XX_25519_ChaChaPoly_SHA256`. Each phone generates a fresh local key pair for the session. The peers complete one three-message handshake and derive the code you compare from its hash. Checking that code through a trusted channel helps you detect peer substitution.
 
-This architecture effectively addresses several potential threats.
+Each direction has its own transport key. ChaCha20-Poly1305 authenticates the ciphertext together with the session context, sender ID and packet sequence number. The receiver rejects altered ciphertext and tracks gaps in the sequence. A gap can also result from delayed delivery.
 
+The phones keep session text and drafts in memory. Closing the session clears the app's message buffers and destroys its Noise cipher states. Firestore carries handshake packets and encrypted frames. It also holds metadata such as participant IDs and expiry times. Cloud Functions remove session records and packets after closure or expiry. Account profiles, contacts and chat membership persist across sessions.
 
-| Threat | How it was solved |
-| --- | --- |
-| Man-in-the-middle during session setup | The Noise handshake establishes an encrypted channel, while QR or full-code comparison can detect peer substitution when performed through a trusted independent channel. | 
-| Packet modification or forgery | “ChaCha20-Poly1305” authentication and session-bound associated data cause modified or forged ciphertext to be rejected.  |
-| Replay, packet loss, or reordering | Sender validation and strictly increasing packet sequence numbers, that helps to detects invalid ordering and gaps|
-| Runtime debugging or instrumentation | Debugger state, known hook-library indicators, app-integrity and device-integrity signals are used, that helps to identify if someone trying to “read” the app in real time |
-| Screen capture and overlay attacks | Supported Android capture callbacks, obscured-touch checks, overlay protection, and Play app-access-risk signals helps to protect screen from recording through malware|
+## Component architecture
 
+### Android application
 
+At startup, `MessengerApp` creates the shared `SessionController`, opens the Room database and builds the Dagger `AppComponent`. Dagger supplies the network and local repositories. The message screen obtains the session controller through its ViewModel factory.
 
-## 3. Architecture
+### Temporary session on each phone
 
-This application implementing  MVVM architecture, where each module has it’s own ViewModel. But also there is a central controller called “Session Controller”, which has information about the lifecycle of the session. For cryptography was created “Noisy Session”  where all encryptions happens.
+`ChatScreen` collects session state through `MessagesViewModel`. Both participants verify the session code before exchanging text. Plaintext messages and the current draft live in `SessionMemory`. The transport relays Noise handshake packets and encrypted session frames through Firestore.
 
-```mermaid
-flowchart LR
-A[Android Client A<br/>Session Controller<br/>Noise + Sensor Fusion]
-B[Android Client B<br/>Session Controller<br/>Noise + Sensor Fusion]
-F[(Firebase<br/>Encrypted packet relay)]
-C[Cloud Functions<br/>Integrity verification + cleanup]
-P[Google Play Integrity]
+### Shared backend
 
-A <-->|Encrypted packets| F
-F <-->|Encrypted packets| B
-F --- C
-C <--> P
-```
-
-For better protection were also used Firebase rules to control user access and validate packets identity.
-
-
-
-## 4. Cryptography
-
-The session protocol is “Noise_XX_25519_ChaChaPoly_SHA256”:
-
-So basically, before starting to exchanging messages according to this protocol there have to be 3 handshakes, which is indicated in the name as “XX”.
-Also, this protocol uses Curve25519 Diffie–Hellman key agreement, which can be understood from “25519”.
-For encryption of messages “ChaCha20-Poly1305”  is used to guarantee confidentiality and integrity.
-
-For the Noise handshake hash and key-derivation hash were used “SHA256”.
-
-For every session, a new fresh local key pair is created. After they are created, a session description is included in the Noise prologue. Transport encryption additionally authenticates the session context.
-
-The handshake hash becomes a 256-bit safety code displayed as text and QR data and before start messaging both peers have to verify it.
-
-After the session ends, all messages, cryptographic keys and security signals are cleared from both device and Firebase.
+Both phones use Firestore security rules for client access. Cloud Functions use the Admin SDK to check chat membership and session expiry, record admission decisions and clean up session data.
